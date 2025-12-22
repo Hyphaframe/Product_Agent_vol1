@@ -48,7 +48,8 @@ class DeepSearchAgent:
         return OpenAILLM(  
             api_key=self.config.openai_api_key,  # 使用您的硅基流动 API Key  
             model_name=self.config.openai_model,  # 使用硅基流动支持的模型名称  
-            base_url="https://api.siliconflow.cn/v1"  # 硅基流动的 API 端点  
+            # base_url="https://api.siliconflow.cn/v1"  # 硅基流动的 API 端点  
+            base_url="https://api.deepseek.com/v1" # deepseek测试
         )
 
 

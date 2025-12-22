@@ -70,8 +70,10 @@ def research_api():
         if not data:
             return jsonify({"error": "No JSON data provided"}), 400
 
-        # 生成任务ID
-        task_id = str(uuid.uuid4())
+        # 获取或生成任务ID
+        task_id = data.get('task_id')
+        if not task_id:
+            task_id = str(uuid.uuid4())
         
         # 初始化日志
         start_time, api_log_record, record_id = _init_api_log_record('research', data, task_id)
@@ -89,7 +91,7 @@ def research_api():
             return jsonify({"error": error_msg, "code": 506}), 506
 
         # 其他配置参数
-        max_reflections = data.get('max_reflections', 2)
+        max_reflections = data.get('max_reflections', 3)
         max_search_results = data.get('max_search_results', 3)
         max_content_length = data.get('max_content_length', 20000)
         output_dir = data.get('output_dir', 'reports')

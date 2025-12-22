@@ -6,6 +6,7 @@ Streamlit Web界面
 import os
 import sys
 import json
+import uuid
 import requests
 
 # 将项目根目录加入 sys.path
@@ -103,10 +104,10 @@ def main():
     # -------------------- 主界面输入 --------------------
     st.header("📝 研究查询")
     query = st.text_area(
-        "输入您的研究问题",
+        "输入您想研究的产品品类",
         height=100,
-        placeholder="例如：我想开发一款新型智能手表，请帮我进行市场调研和产品构想。",
-        help="输入您的产品构想",
+        placeholder="例如：我想在美国市场开发一款新型智能手表，请帮我进行市场调研和产品构想。",
+        help="输入您的产品构想和目标市场",
     )
 
     col1, col2 = st.columns([1, 4])
@@ -131,8 +132,12 @@ def main():
             return
 
         try:
+            # 生成唯一的任务 ID
+            task_id = str(uuid.uuid4())
+            
             # 构造 API 请求 Payload
             payload = {
+                "task_id": task_id,
                 "query": query,
                 "openai_api_key": openai_api_key,
                 "tavily_api_key": tavily_api_key,
@@ -152,6 +157,9 @@ def main():
             # ---- 实时进度展示 ----
             st.markdown("---")
             st.header("🔄 研究进度")
+            
+            # 显示任务 ID
+            st.caption(f"Task ID: `{task_id}`")
 
             progress_placeholder = st.empty()
             status_placeholder = st.empty()
