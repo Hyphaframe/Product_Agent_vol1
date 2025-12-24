@@ -107,9 +107,9 @@ def _init_db_pool(db_url: Optional[str] = None) -> None:
     global DB_POOL
     if DB_POOL is not None:
         return
-    url = db_url or os.environ.get("MARKET_LOG_DB_URL")
+    url = db_url or os.environ.get("AGENT_LOG_DB_URL")
     if not url:
-        raise RuntimeError("MARKET_LOG_DB_URL 未配置")
+        raise RuntimeError("AGENT_LOG_DB_URL 未配置")
     DB_POOL = SimpleConnectionPool(1, 10, dsn=url)
     _ensure_db_objects()
 

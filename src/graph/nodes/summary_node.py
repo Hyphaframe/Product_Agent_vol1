@@ -56,7 +56,14 @@ def initial_summary(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
     }
 
     response = llm_client.chat(messages, json_schema=json_schema)
-    summary = response["summary"]
+    
+    if isinstance(response, dict) and "summary" in response:
+        summary = response["summary"]
+    elif isinstance(response, dict) and response:
+        # 尝试取第一个值
+        summary = next(iter(response.values()))
+    else:
+        summary = str(response)
 
     # 更新段落内容
     updated_paragraphs = state["paragraphs"].copy()

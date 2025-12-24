@@ -15,11 +15,14 @@ class Config:
     deepseek_api_key: Optional[str] = None
     openai_api_key: Optional[str] = None
     tavily_api_key: Optional[str] = None
+    dashscope_api_key: Optional[str] = None
     
     # 模型配置
-    default_llm_provider: str = "deepseek"  # deepseek 或 openai
+    default_llm_provider: str = "deepseek"  # deepseek 或 openai 或 dashscope
     deepseek_model: str = "deepseek-chat"
     openai_model: str = "gpt-4o-mini"
+    dashscope_model: str = "qwen-plus"
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     
     # 搜索配置
     
@@ -45,6 +48,10 @@ class Config:
         if self.default_llm_provider == "openai" and not self.openai_api_key:
             print("错误: OpenAI API Key未设置")
             return False
+
+        if self.default_llm_provider == "dashscope" and not self.dashscope_api_key:
+            print("错误: DashScope API Key未设置")
+            return False
         
         if not self.tavily_api_key:
             print("错误: Tavily API Key未设置")
@@ -68,9 +75,12 @@ class Config:
                 deepseek_api_key=getattr(config_module, "DEEPSEEK_API_KEY", None),
                 openai_api_key=getattr(config_module, "OPENAI_API_KEY", None),
                 tavily_api_key=getattr(config_module, "TAVILY_API_KEY", None),
+                dashscope_api_key=getattr(config_module, "DASHSCOPE_API_KEY", None),
                 default_llm_provider=getattr(config_module, "DEFAULT_LLM_PROVIDER", "deepseek"),
                 deepseek_model=getattr(config_module, "DEEPSEEK_MODEL", "deepseek-chat"),
                 openai_model=getattr(config_module, "OPENAI_MODEL", "gpt-4o-mini"),
+                dashscope_model=getattr(config_module, "DASHSCOPE_MODEL", "qwen-plus"),
+                dashscope_base_url=getattr(config_module, "DASHSCOPE_API_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
                 max_search_results=getattr(config_module, "SEARCH_RESULTS_PER_QUERY", 3),
                 search_timeout=getattr(config_module, "SEARCH_TIMEOUT", 240),
                 max_content_length=getattr(config_module, "SEARCH_CONTENT_MAX_LENGTH", 20000),
@@ -91,11 +101,24 @@ class Config:
                             key, value = line.split('=', 1)
                             config_dict[key.strip()] = value.strip()
             
+            # 智能推断默认LLM提供商
+            default_provider = config_dict.get("DEFAULT_LLM_PROVIDER", "deepseek")
+            deepseek_key = config_dict.get("DEEPSEEK_API_KEY")
+            dashscope_key = config_dict.get("DASHSCOPE_API_KEY")
+            openai_key = config_dict.get("OPENAI_API_KEY")
+
+            if default_provider == "deepseek" and not deepseek_key:
+                if dashscope_key:
+                    default_provider = "dashscope"
+                elif openai_key:
+                    default_provider = "openai"
+
             return cls(
-                deepseek_api_key=config_dict.get("DEEPSEEK_API_KEY"),
-                openai_api_key=config_dict.get("OPENAI_API_KEY"),
+                deepseek_api_key=deepseek_key,
+                openai_api_key=openai_key,
                 tavily_api_key=config_dict.get("TAVILY_API_KEY"),
-                default_llm_provider=config_dict.get("DEFAULT_LLM_PROVIDER", "deepseek"),
+                dashscope_api_key=dashscope_key,
+                default_llm_provider=default_provider,
                 deepseek_model=config_dict.get("DEEPSEEK_MODEL", "deepseek-chat"),
                 openai_model=config_dict.get("OPENAI_MODEL", "gpt-4o-mini"),
                 max_search_results=int(config_dict.get("SEARCH_RESULTS_PER_QUERY", "3")),
@@ -160,5 +183,6 @@ def print_config(config: Config):
     # 显示API密钥状态（不显示实际密钥）
     print(f"DeepSeek API Key: {'已设置' if config.deepseek_api_key else '未设置'}")
     print(f"OpenAI API Key: {'已设置' if config.openai_api_key else '未设置'}")
+    print(f"DashScope API Key: {'已设置' if config.dashscope_api_key else '未设置'}")
     print(f"Tavily API Key: {'已设置' if config.tavily_api_key else '未设置'}")
     print("==================\n")

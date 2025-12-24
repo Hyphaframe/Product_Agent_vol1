@@ -46,21 +46,43 @@ def generate_structure(state: AgentState, config: RunnableConfig) -> Dict[str, A
     # 调用 LLM
     result = llm_client.chat(messages, json_schema=json_schema)
 
+    # 容错处理
+    report_title = f"Report on {query}"
+    paragraphs_data = []
+
+    if isinstance(result, dict):
+        report_title = result.get("report_title", report_title)
+        paragraphs_data = result.get("paragraphs", [])
+    
+    if not paragraphs_data:
+        # 兜底：如果没有段落，创建一个默认段落
+        paragraphs_data = [{"title": "Overview", "content": "Initial overview of the topic."}]
+
     # 构建段落状态列表
-    paragraphs = [
-        ParagraphState(
-            title=p["title"],
-            content=p["content"],
+    paragraphs = []
+    for p in paragraphs_data:
+        if isinstance(p, dict):
+            paragraphs.append(ParagraphState(
+                title=p.get("title", "Section"),
+                content=p.get("content", ""),
+                search_history=[],
+                latest_summary="",
+                completed=False,
+                reflection_count=0
+            ))
+    
+    if not paragraphs:
+         paragraphs.append(ParagraphState(
+            title="Overview",
+            content="Generated content not available.",
             search_history=[],
             latest_summary="",
             completed=False,
             reflection_count=0
-        )
-        for p in result["paragraphs"]
-    ]
+        ))
 
     return {
-        "report_title": result["report_title"],
+        "report_title": report_title,
         "paragraphs": paragraphs,
         "current_paragraph_index": 0,
         "reflection_count": 0,

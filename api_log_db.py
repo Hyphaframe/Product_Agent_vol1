@@ -4,7 +4,7 @@ from datetime import datetime
 import json
 import os
 # 数据库连接信息
-sql_url = os.getenv('AGENT_LOG_DB_URL','postgresql://postgres:a1472583@113.44.153.221:8665/market')
+sql_url = os.getenv('AGENT_LOG_DB_URL','postgresql://yoke:yoke308@localhost:5432/market')
 schema_name = os.getenv('AGENT_LOG_SCHEMA','test_agent_log')
 table_name = os.getenv('AGENT_LOG_TABLE','test_agent_api_log')
 DB_AVAILABLE = True

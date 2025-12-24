@@ -39,7 +39,20 @@ def reflection_search(state: AgentState, config: RunnableConfig) -> Dict[str, An
     }
 
     response = llm_client.chat(messages, json_schema=json_schema)
-    search_query = response["search_query"]
+    
+    search_query = None
+    if isinstance(response, dict):
+        search_query = response.get("search_query")
+        if not search_query:
+            # 尝试找其他可能包含 query 的键
+            for k, v in response.items():
+                if "query" in k and isinstance(v, str):
+                    search_query = v
+                    break
+    
+    if not search_query:
+         # 尝试从字符串中提取或兜底
+         search_query = str(response) if not isinstance(response, dict) else state['query']
 
     # 执行搜索
     search_results = tavily_search(
@@ -113,7 +126,13 @@ def reflection_summary(state: AgentState, config: RunnableConfig) -> Dict[str, A
     }
 
     response = llm_client.chat(messages, json_schema=json_schema)
-    updated_summary = response["summary"]
+    
+    if isinstance(response, dict) and "summary" in response:
+        updated_summary = response["summary"]
+    elif isinstance(response, dict) and response:
+        updated_summary = next(iter(response.values()))
+    else:
+        updated_summary = str(response)
 
     # 更新段落
     updated_paragraphs = state["paragraphs"].copy()

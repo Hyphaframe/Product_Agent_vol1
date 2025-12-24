@@ -6,8 +6,10 @@
 import os
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
+import logging
 from tavily import TavilyClient
 
+logger = logging.getLogger(__name__)
 
 @dataclass
 class SearchResult:
@@ -82,7 +84,7 @@ class TavilySearch:
             return results
             
         except Exception as e:
-            print(f"搜索错误: {str(e)}")
+            logger.error(f"搜索错误: {str(e)}")
             return []
 
 
@@ -127,7 +129,7 @@ def tavily_search(query: str, max_results: int = 5, include_raw_content: bool = 
         return [result.to_dict() for result in results]
         
     except Exception as e:
-        print(f"搜索功能调用错误: {str(e)}")
+        logger.error(f"搜索功能调用错误: {str(e)}")
         return []
 
 

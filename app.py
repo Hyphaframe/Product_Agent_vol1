@@ -14,7 +14,185 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "."))
 
 import streamlit as st
 from src.utils.config import load_config
+from dotenv import load_dotenv
+from src.llms.dashscope_llm import DashScopeLLM
+from typing import Dict, Any, Optional
 
+# 加载 .env 环境变量
+load_dotenv()
+
+def generate_category_insights(query: str, api_key: str, model_name: str) -> Dict[str, Any]:
+    """
+    对用户输入的品类进行初步洞察，提供细分方向和排除建议。
+    """
+    try:
+        llm = DashScopeLLM(api_key=api_key, model_name=model_name)
+        
+        schema = {
+            "type": "object",
+            "properties": {
+                "is_broad": {"type": "boolean", "description": "用户的输入是否属于宽泛的大类目"},
+                "market_analysis": {"type": "string", "description": "简短的市场背景分析 (50字以内)"},
+                "sub_categories": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "细分方向名称"},
+                            "reason": {"type": "string", "description": "推荐理由"}
+                        },
+                        "required": ["name", "reason"]
+                    },
+                    "description": "推荐的3-5个细分切入方向"
+                },
+                "potential_exclusions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "建议排除的3-5个常见干扰项或低价值方向"
+                },
+                "recommended_marketplace": {"type": "string", "description": "推荐的目标市场代码，如 US"}
+            },
+            "required": ["is_broad", "market_analysis", "sub_categories", "potential_exclusions", "recommended_marketplace"]
+        }
+        
+        system_prompt = """你是一位资深电商产品战略专家。
+        用户的输入可能是一个模糊的产品构想。你需要基于市场现状（如亚马逊全球市场）进行初步洞察。
+        
+        任务：
+        1. 判断用户输入是否宽泛（例如 "做耳机" 是宽泛，"做骨传导游泳耳机" 是具体）。
+        2. 如果宽泛，提供 3-5 个有市场潜力的具体细分方向（Niche）。
+        3. 提供 3-5 个通常需要排除的干扰项（例如配件、廉价品、红海过度竞争品）。
+        4. 给出简短的市场分析。
+        
+        请以 JSON 格式输出。
+        """
+        
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": query}
+        ]
+        
+        result = llm.chat(messages, json_schema=schema)
+        
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except:
+                st.error("洞察分析返回格式错误")
+                return None
+        return result
+    except Exception as e:
+        st.error(f"品类洞察失败: {str(e)}")
+        return None
+
+def extract_user_intent(query: str, insight_context: Optional[Dict], api_key: str, model_name: str) -> Dict[str, Any]:
+    """使用 LLM 提取用户意图，支持结合洞察上下文"""
+    try:
+        llm = DashScopeLLM(api_key=api_key, model_name=model_name)
+        
+        schema = {
+            "type": "object",
+            "properties": {
+                "cat": {"type": "string", "description": "产品品类 (英文 translation)"},
+                "marketplace": {"type": "string", "description": "目标市场代码, e.g., 'US', 'UK'"},
+                "exclude_cat": {"type": "string", "description": "需要排除的内容/过滤规则. 综合用户输入和选择的排除项. 如果没有明确排除, 返回空字符串."}
+            },
+            "required": ["cat", "marketplace", "exclude_cat"]
+        }
+        
+        system_prompt = """你是一个电商意图识别专家。
+        综合用户的原始输入和后续的选择反馈，提取最终的产品意图。
+        
+        1. cat: 将最终确定的细分品类翻译为英文。确保准确对应亚马逊类目。
+        2. marketplace: 优先使用用户指定的，如果未指定则使用上下文中的建议或默认为 'US'。
+        3. exclude_cat: 综合用户明确表示不需要的内容，以及用户勾选的排除项。如果没有，返回空字符串。
+        """
+        
+        # 构造包含上下文的输入
+        final_input = f"用户原始查询: {query}\n"
+        if insight_context:
+            if insight_context.get('selected_sub'):
+                final_input += f"用户选择的细分方向: {insight_context.get('selected_sub')}\n"
+            if insight_context.get('selected_exclusions'):
+                exclusions_str = ", ".join(insight_context.get('selected_exclusions'))
+                final_input += f"用户确认要排除的方向: {exclusions_str}\n"
+            if insight_context.get('custom_feedback'):
+                final_input += f"用户额外补充需求: {insight_context.get('custom_feedback')}\n"
+        
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": final_input}
+        ]
+        
+        result = llm.chat(messages, json_schema=schema)
+        # 兼容处理
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except:
+                st.error("意图识别返回格式错误")
+                return None
+                
+        return {
+            "cat_data": {
+                "cat": result.get("cat"),
+                "marketplace": result.get("marketplace", "US")
+            },
+            "user_data": {
+                "exclude_cat": {"filter_rule": result.get("exclude_cat", "")}
+            }
+        }
+    except Exception as e:
+        st.error(f"意图识别失败: {str(e)}")
+        return None
+
+def get_representative_examples(cat_data: Dict[str, Any], user_data_partial: Dict[str, Any], status_container) -> Dict[str, Any]:
+    """调用接口获取示例数据"""
+    url = "http://10.163.162.64:8888/asin/example"
+    
+    # 补全 user_data
+    user_data = {
+        "task_id": user_data_partial.get("task_id"),
+        "size": 5, # 写死为 5
+        "exclude_cat": user_data_partial.get("exclude_cat"),
+        "intent_alignment": None
+    }
+    
+    payload = {
+        "cat_data": cat_data,
+        "user_data": user_data
+    }
+    
+    final_result = None
+    
+    try:
+        with requests.post(url, json=payload, stream=True, timeout=1800, headers={'Accept': 'text/event-stream'}) as response:
+            response.raise_for_status()
+            
+            for line in response.iter_lines(decode_unicode=True):
+                if line.strip():
+                    if line.startswith('data: '):
+                        json_str = line[6:]
+                        try:
+                            data = json.loads(json_str)
+                            
+                            if data.get('code') == 506:
+                                st.error(f"示例获取错误: {data.get('error_msg', '')}")
+                                return None
+                                
+                            content = data.get('content', '')
+                            if content:
+                                status_container.info(f"正在获取符合您要求的示例商品")
+                            
+                            if content == "示例产品详情采集完成":
+                                final_result = data
+                        except json.JSONDecodeError:
+                            continue
+                            
+        return final_result
+    except Exception as e:
+        st.error(f"请求示例接口失败: {str(e)}")
+        return None
 
 def main():
     # -------------------- 页面配置 --------------------
@@ -32,32 +210,33 @@ def main():
         default_config = load_config()
         has_config_file = True
         st.sidebar.success("✅ 已检测到配置文件，API Key 已自动填充")
-    except Exception:
+    except Exception as e:
         default_config = None
         has_config_file = False
-        st.sidebar.warning("⚠️ 未找到配置文件，请手动输入API密钥")
+        st.sidebar.warning(f"⚠️ 未找到配置文件或配置无效,将使用环境变量")
+        # st.sidebar.error(f"详细错误: {str(e)}")
 
     with st.sidebar:
         st.header("⚙️ 配置")
 
         # --- API 密钥 ---
         st.subheader("API密钥")
-        openai_api_key = st.text_input(
-            "OpenAI/硅基流动 API Key",
-            value=default_config.openai_api_key if has_config_file else "",
+        dashscope_api_key = st.text_input(
+            "DashScope API Key",
+            value=os.getenv("DASHSCOPE_API_KEY", "") or (default_config.dashscope_api_key if has_config_file else ""),
             type="password",
-            help="从配置文件自动读取，或手动输入",
+            help="从.env文件自动读取，或手动输入",
         )
-        openai_model = st.text_input(
-            "模型名称",
-            value=default_config.openai_model if has_config_file else "deepseek-ai/DeepSeek-V3",
-            help="例如：deepseek-ai/DeepSeek-V3 (硅基流动) 或 gpt-4o-mini (OpenAI)",
+        dashscope_model = st.text_input(
+            "DashScope 模型名称",
+            value=os.getenv("QWEN_PLUS_MODEL", "qwen-plus") or (default_config.dashscope_model if has_config_file else "qwen-plus"),
+            help="例如：qwen-plus, qwen-max",
         )
         tavily_api_key = st.text_input(
             "Tavily API Key",
-            value=default_config.tavily_api_key if has_config_file else "",
+            value=os.getenv("TAVILY_API_KEY", "") or (default_config.tavily_api_key if has_config_file else ""),
             type="password",
-            help="从配置文件自动读取，或手动输入",
+            help="从.env文件自动读取，或手动输入",
         )
 
         # --- 研究参数 ---
@@ -101,6 +280,22 @@ def main():
             """
         )
 
+    # -------------------- Session State 初始化 --------------------
+    if "step" not in st.session_state:
+        st.session_state.step = "input"
+    if "examples" not in st.session_state:
+        st.session_state.examples = None
+    if "intent_data" not in st.session_state:
+        st.session_state.intent_data = None
+    if "task_id" not in st.session_state:
+        st.session_state.task_id = None
+    if "insight_data" not in st.session_state:
+        st.session_state.insight_data = None
+    if "user_selections" not in st.session_state:
+        st.session_state.user_selections = {}
+    if "confirmed_query" not in st.session_state:
+        st.session_state.confirmed_query = ""
+
     # -------------------- 主界面输入 --------------------
     st.header("📝 研究查询")
     query = st.text_area(
@@ -108,51 +303,242 @@ def main():
         height=100,
         placeholder="例如：我想在美国市场开发一款新型智能手表，请帮我进行市场调研和产品构想。",
         help="输入您的产品构想和目标市场",
+        key="query_input"
     )
 
     col1, col2 = st.columns([1, 4])
     with col1:
-        start_research = st.button("🚀 开始研究", type="primary", use_container_width=True)
+        # 改为 "分析品类 & 获取示例"
+        start_analysis_btn = st.button("🚀 分析品类", type="primary", use_container_width=True)
     with col2:
-        # 由于通过API调用，前端保存文件的复选框逻辑可能需要调整
-        # 但后端接口已经支持保存，这里主要是UI展示
         save_report = st.checkbox("保存报告到文件", value=True)
 
-    # -------------------- 研究执行 --------------------
+    # -------------------- Step 1: 品类洞察 --------------------
+    if start_analysis_btn:
+        if not dashscope_api_key:
+            st.error("❌ 请输入 DashScope API Key")
+        elif not query.strip():
+            st.error("❌ 请输入产品构想")
+        else:
+            with st.spinner("🔍 正在进行品类洞察与发散分析..."):
+                insights = generate_category_insights(query, dashscope_api_key, dashscope_model)
+                if insights:
+                    st.session_state.insight_data = insights
+                    st.session_state.step = "insight"
+                    # 清除旧的意图和示例数据，因为这是新的开始
+                    st.session_state.intent_data = None
+                    st.session_state.examples = None
+                    st.session_state.user_selections = {}
+                    st.session_state.confirmed_query = ""
+
+    if st.session_state.step == "insight" and st.session_state.insight_data:
+        st.markdown("---")
+        st.header("💡 品类洞察与方向选择")
+        
+        insight = st.session_state.insight_data
+        
+        st.info(f"📈 市场背景: {insight.get('market_analysis', '暂无')}")
+        
+        if insight.get('is_broad'):
+            st.warning("检测到您的输入较为宽泛，建议从以下细分方向中选择一个切入点：")
+        
+        # 细分方向选择 (单选)
+        sub_cats = insight.get('sub_categories', [])
+        sub_options = [item['name'] for item in sub_cats]
+        selected_sub = None
+        
+        if sub_options:
+            st.subheader("🎯 推荐细分方向 (建议选一个)")
+            # 展示详细理由
+            cols = st.columns(len(sub_cats))
+            for idx, col in enumerate(cols):
+                with col:
+                    st.markdown(f"**{sub_cats[idx]['name']}**")
+                    st.caption(sub_cats[idx]['reason'])
+            
+            selected_sub = st.radio("请选择一个方向:", ["如果不选，将使用默认宽泛搜索"] + sub_options, index=0)
+            if selected_sub == "如果不选，将使用默认宽泛搜索":
+                selected_sub = None
+        
+        # 排除项选择 (多选)
+        exclusions = insight.get('potential_exclusions', [])
+        selected_exclusions = []
+        if exclusions:
+            st.subheader("🚫 建议排除 (可多选)")
+            # 使用 multiselect 替代 pills (兼容旧版本)
+            selected_exclusions = st.multiselect(
+                "选择您不希望包含的内容:",
+                options=exclusions,
+                default=[]
+            )
+            
+        # 额外补充
+        st.subheader("💬 补充需求")
+        custom_feedback = st.text_input("还有其他具体要求吗？(自然语言输入)", placeholder="例如：但我希望价格在50美元以上，或者是针对女性用户的设计")
+        
+        if st.button("下一步：确认方向并获取示例 ➡️", type="primary"):
+            # 保存用户选择
+            st.session_state.user_selections = {
+                "selected_sub": selected_sub,
+                "selected_exclusions": selected_exclusions,
+                "custom_feedback": custom_feedback
+            }
+            
+            # 构造并保存 confirmed_query (用于后续深度研究)
+            base_query = st.session_state.get("query_input", "")
+            # 如果 query_input 为空，尝试从 session state 找之前的记录，或者直接用 query 变量
+            if not base_query:
+                base_query = query
+                
+            refined_query = base_query
+            if selected_sub:
+                refined_query += f", 聚焦于细分方向: {selected_sub}"
+            if selected_exclusions:
+                excl_str = ", ".join(selected_exclusions)
+                refined_query += f", 排除: {excl_str}"
+            if custom_feedback:
+                refined_query += f", 额外要求: {custom_feedback}"
+            
+            st.session_state.confirmed_query = refined_query
+            
+            st.session_state.step = "fetching_examples"
+            st.rerun()
+
+    # -------------------- Step 2: 获取示例 (自动触发) --------------------
+    if st.session_state.step == "fetching_examples":
+        # 生成新的 task_id
+        if not st.session_state.task_id: # 只有当没有 task_id 时才生成，或者每次重新获取示例都生成？
+             # 这里逻辑：每次进入这个步骤都重新生成 ID 比较好，代表新的尝试
+             st.session_state.task_id = str(uuid.uuid4())
+        
+        with st.status("正在综合意图并获取示例...", expanded=True) as status:
+            st.write("🧠 正在综合您的选择与意图...")
+            
+            # 构造上下文传给 extract_user_intent
+            insight_context = st.session_state.user_selections
+            # 把 insight 中的推荐市场也传进去 (虽然 extract_user_intent 内部有逻辑，但这里可以通过 context 辅助)
+            # 实际上 extract_user_intent 的 prompt 已经够用了
+            
+            intent_res = extract_user_intent(
+                st.session_state.get("query_input", query), 
+                insight_context, 
+                dashscope_api_key, 
+                dashscope_model
+            )
+            
+            if intent_res:
+                st.session_state.intent_data = intent_res
+                cat = intent_res['cat_data']['cat']
+                mkt = intent_res['cat_data']['marketplace']
+                exclude = intent_res['user_data']['exclude_cat']['filter_rule']
+                st.write(f"✅ 意图确认: 品类=`{cat}`, 市场=`{mkt}`" + (f", 排除=`{exclude}`" if exclude else ""))
+                
+                st.write("📡 正在调用示例接口 (可能需要几分钟)...")
+                user_data_partial = {
+                    "task_id": st.session_state.task_id,
+                    "exclude_cat": intent_res['user_data']['exclude_cat']
+                }
+                examples_res = get_representative_examples(intent_res['cat_data'], user_data_partial, status)
+                
+                if examples_res and 'example_asin_data' in examples_res:
+                    st.session_state.examples = examples_res['example_asin_data']
+                    st.session_state.step = "review"
+                    status.update(label="✅ 示例获取完成", state="complete", expanded=False)
+                    st.rerun()
+                else:
+                    st.error("❌ 未能获取到示例数据")
+                    # 允许重试
+                    if st.button("重试"):
+                        st.rerun()
+            else:
+                st.error("意图识别失败，请重试")
+                st.stop()
+
+    # -------------------- Step 3: 示例展示与确认 --------------------
+    start_research = False
+    
+    if st.session_state.step == "review" and st.session_state.examples:
+        st.markdown("---")
+        st.subheader("🎯 意图确认 & 示例展示")
+        
+        # 展示意图详情
+        intent = st.session_state.intent_data
+        i_col1, i_col2, i_col3 = st.columns(3)
+        i_col1.metric("品类 (Category)", intent['cat_data']['cat'])
+        i_col2.metric("市场 (Marketplace)", intent['cat_data']['marketplace'])
+        exclude_rule = intent['user_data']['exclude_cat']['filter_rule']
+        i_col3.metric("排除规则 (Exclude)", exclude_rule if exclude_rule else "无")
+        
+        st.markdown("#### 🛍️ 示例产品")
+        
+        # 使用列展示示例
+        # 假设最多展示 5 个
+        examples_to_show = st.session_state.examples[:5]
+        cols = st.columns(len(examples_to_show))
+        for i, example in enumerate(examples_to_show):
+            with cols[i]:
+                img_url = example.get('imageUrl')
+                # 处理可能无效的图片链接
+                if img_url and img_url.startswith('http'):
+                    st.image(img_url, use_column_width=True)
+                else:
+                    st.text("No Image")
+                
+                title = example.get('title', 'No Title')
+                if len(title) > 60:
+                    title = title[:60] + "..."
+                
+                st.markdown(f"**[{title}]({example.get('asinUrl', '#')})**")
+                st.caption(f"ASIN: {example.get('asin')}")
+        
+        st.info("👆 请确认以上示例产品是否符合您的预期。如果符合，请点击下方按钮开始深度研究。如果不符合，请重新输入产品构想。")
+        
+        if st.button("🚀 确认并开始深度研究", type="primary", use_container_width=True):
+            start_research = True
+
+    # -------------------- 研究执行 (原有逻辑) --------------------
     if start_research:
-        # 简单校验
+        # 校验
         if not tavily_api_key:
             st.error("❌ 请输入 Tavily API Key")
             return
-        if not openai_api_key:
-            st.error("❌ 请输入 OpenAI/硅基流动 API Key")
+        if not dashscope_api_key:
+            st.error("❌ 请输入 DashScope API Key")
             return
-        if not query.strip():
+        
+        # 优先使用确认过的详细 Query，否则回退到输入框内容
+        current_query = st.session_state.get("confirmed_query", "")
+        if not current_query:
+            current_query = st.session_state.get("query_input", query)
+
+        if not current_query or not current_query.strip():
             st.error("❌ 请输入产品构想")
             return
 
         try:
-            # 生成唯一的任务 ID
-            task_id = str(uuid.uuid4())
+            # 使用已生成的 task_id，如果没有则生成新的（兼容直接运行的情况，虽然现在的流强制先获取示例）
+            task_id = st.session_state.get("task_id")
+            if not task_id:
+                task_id = str(uuid.uuid4())
             
             # 构造 API 请求 Payload
             payload = {
                 "task_id": task_id,
-                "query": query,
-                "openai_api_key": openai_api_key,
+                "query": current_query,
+                "dashscope_api_key": dashscope_api_key,
                 "tavily_api_key": tavily_api_key,
-                "openai_model": openai_model,
+                "dashscope_model": dashscope_model,
                 "max_reflections": max_reflections,
                 "max_search_results": max_search_results,
                 "max_content_length": max_content_length,
                 "output_dir": output_dir
-                # save_report 可以在 payload 中传，但目前 app8888 写死了 True，或者可以在 payload 里加一个字段控制
             }
             
             # API 地址
-            api_url = "http://192.168.2.20:8889/api/research"
+            api_url = "http://10.163.162.64:7777/api/research"
             
-            st.info(f"正在连接后端服务: {api_url} ...")
+            # st.info(f"正在连接后端服务: {api_url} ...")
+            st.info(f"正在启动深度研究服务")
 
             # ---- 实时进度展示 ----
             st.markdown("---")
@@ -240,7 +626,7 @@ def main():
                     st.download_button(
                         label="📥 下载 Markdown 报告",
                         data=final_report,
-                        file_name=f"deep_search_report_{query[:20]}.md",
+                        file_name=f"deep_search_report_{current_query[:20]}.md",
                         mime="text/markdown",
                     )
 

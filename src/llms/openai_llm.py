@@ -8,8 +8,11 @@ OpenAI LLM 客户端实现
 from typing import Optional, Dict, Any, List  
 from openai import OpenAI  
 import json  
-  
-  
+import logging
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+
+logger = logging.getLogger(__name__)
+
 class OpenAILLM:  
     """OpenAI LLM 客户端"""  
       
@@ -31,6 +34,20 @@ class OpenAILLM:
         else:  
             self.client = OpenAI(api_key=api_key,base_url="https://api.siliconflow.cn/v1")  
       
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=4, max=10),
+        retry=retry_if_exception_type(Exception),
+        reraise=True
+    )
+    def _call_api(self, params: Dict[str, Any]) -> Any:
+        """调用 API (带重试)"""
+        try:
+            return self.client.chat.completions.create(**params)
+        except Exception as e:
+            logger.warning(f"OpenAI API 调用失败，正在重试: {str(e)}")
+            raise e
+
     def chat(self, messages: List[Dict[str, str]], json_schema: Optional[Dict] = None, **kwargs) -> Dict[str, Any]:  
         """  
         使用消息列表调用 LLM,支持 JSON Schema 结构化输出  
@@ -63,8 +80,8 @@ class OpenAILLM:
                     }  
                 }  
               
-            # 调用 OpenAI API  
-            response = self.client.chat.completions.create(**params)  
+            # 调用 OpenAI API (使用带重试的内部方法)  
+            response = self._call_api(params)  
               
             # 提取响应内容  
             if response.choices and response.choices[0].message:  
@@ -79,7 +96,7 @@ class OpenAILLM:
                 raise Exception("OpenAI API 返回空响应")  
                   
         except Exception as e:  
-            print(f"OpenAI API 调用错误: {str(e)}")  
+            logger.error(f"OpenAI API 调用错误: {str(e)}")  
             raise e  
       
     def get_model_info(self) -> str:  

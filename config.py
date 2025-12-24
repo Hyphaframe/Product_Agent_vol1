@@ -10,11 +10,16 @@ DEEPSEEK_API_KEY = os.getenv("OPENAI_API_KEY")
 # OpenAI API Key (可选)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
+# DashScope API Key
+DASHSCOPE_API_KEY = os.getenv("DASHSCOPE_API_KEY")
+DASHSCOPE_API_BASE_URL = os.getenv("DASHSCOPE_API_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+QWEN_PLUS_MODEL = os.getenv("QWEN_PLUS_MODEL", "qwen-plus")
+
 # Tavily搜索API Key
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 
 # 配置参数
-DEFAULT_LLM_PROVIDER = "openai"  # 可选值: "deepseek" 或 "openai"
+DEFAULT_LLM_PROVIDER = "dashscope"  # 可选值: "deepseek" 或 "openai" 或 "dashscope"
 DEEPSEEK_MODEL = "deepseek-ai/DeepSeek-V3"
 OPENAI_MODEL = "deepseek-ai/DeepSeek-V3"
 

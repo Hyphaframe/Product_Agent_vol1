@@ -8,11 +8,13 @@ import os
 from datetime import datetime
 import time
 from typing import Optional, Dict, Any
+import logging
 
 from .llms import OpenAILLM, BaseLLM
 from .graph import create_research_graph, AgentState
 from .utils import Config, load_config
 
+logger = logging.getLogger(__name__)
 
 class DeepSearchAgent:
     """Deep Search Agent主类 - 使用LangGraph实现"""
@@ -36,11 +38,19 @@ class DeepSearchAgent:
         # 确保输出目录存在
         os.makedirs(self.config.output_dir, exist_ok=True)
 
-        print(f"Deep Search Agent 已初始化 (LangGraph版本)")
-        print(f"使用LLM: {self.llm_client.get_model_info()}")
+        logger.info(f"Deep Search Agent 已初始化 (LangGraph版本)")
+        logger.info(f"使用LLM: {self.llm_client.get_model_info()}")
 
     def _initialize_llm(self) -> BaseLLM:
         """初始化LLM客户端"""
+        
+        if self.config.default_llm_provider == "dashscope":
+            from .llms.dashscope_llm import DashScopeLLM
+            return DashScopeLLM(
+                api_key=self.config.dashscope_api_key,
+                model_name=self.config.dashscope_model,
+                base_url=self.config.dashscope_base_url
+            )
         
         from .llms.openai_llm import OpenAILLM  
       
@@ -76,7 +86,7 @@ class DeepSearchAgent:
             最后一条为 {"node": "completed", "report": 最终报告}
         """
         start_time = time.time()
-        print(f"\n{'='*60}\n开始深度研究: {query}\n{'='*60}")
+        logger.info(f"开始深度研究: {query}")
 
         try:
             # 1. 初始状态
@@ -108,7 +118,7 @@ class DeepSearchAgent:
                 config.update(stream_config)
 
             # 3. 流式执行
-            print("\n执行研究工作流...")
+            logger.info("执行研究工作流...")
             final_state = None
             for chunk in self.graph.stream(initial_state, config):
                 node_name = next(iter(chunk))   # 更安全地取键
@@ -130,12 +140,13 @@ class DeepSearchAgent:
 
             end_time = time.time()
             run_time = end_time - start_time
-            print("\n深度研究完成！")
-            print(f"总用时: {run_time:.2f} 秒")
+            logger.info("深度研究完成！")
+            logger.info(f"总用时: {run_time:.2f} 秒")
             yield {"node": "completed", "report": final_report, "run_time": run_time}
 
         except Exception as e:
-            print(f"[research] 研究过程中发生错误: {e}")
+            import traceback
+            logger.error(f"[research] 研究过程中发生错误: {e}", exc_info=True)
             raise
 
         
@@ -154,7 +165,7 @@ class DeepSearchAgent:
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(report_content)
 
-        print(f"报告已保存到: {filepath}")
+        logger.info(f"报告已保存到: {filepath}")
 
     def get_progress_summary(self) -> Dict[str, Any]:
         """获取进度摘要 - LangGraph版本暂不支持"""

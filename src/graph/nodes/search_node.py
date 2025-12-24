@@ -45,7 +45,20 @@ def initial_search(state: AgentState, config: RunnableConfig) -> Dict[str, Any]:
     }
 
     response = llm_client.chat(messages, json_schema=json_schema)
-    search_query = response["search_query"]
+    
+    search_query = None
+    if isinstance(response, dict):
+        search_query = response.get("search_query")
+        if not search_query:
+            # 尝试找其他可能包含 query 的键
+            for k, v in response.items():
+                if "query" in k and isinstance(v, str):
+                    search_query = v
+                    break
+    
+    if not search_query:
+         # 尝试从字符串中提取或兜底
+         search_query = str(response) if not isinstance(response, dict) else state['query']
 
     # 执行搜索(使用原项目的 tavily_search 函数)
     search_results = tavily_search(
