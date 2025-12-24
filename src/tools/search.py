@@ -125,6 +125,12 @@ def tavily_search(query: str, max_results: int = 5, include_raw_content: bool = 
         
         results = client.search(query, max_results, include_raw_content, timeout)
         
+        # 记录搜索溯源日志
+        logger.info(f"执行搜索: query='{query}', results_count={len(results) if results else 0}")
+        if results:
+            for i, res in enumerate(results):
+                logger.info(f"  [结果{i+1}] {res.title} ({res.url})")
+
         # 转换为字典格式以保持兼容性
         return [result.to_dict() for result in results]
         

@@ -139,7 +139,7 @@ def research_api():
                 
                 # 执行研究
                 # 注意：save_report=True 会在服务器端保存报告，这里我们也可以选择保存
-                for progress_data in agent.research(query, save_report=True):
+                for progress_data in agent.research(query, save_report=True, task_id=task_id):
                     # 将进度数据转换为 JSON 字符串并添加换行符
                     yield json.dumps(progress_data, ensure_ascii=False) + "\n"
                     

@@ -13,6 +13,7 @@ import logging
 from .llms import OpenAILLM, BaseLLM
 from .graph import create_research_graph, AgentState
 from .utils import Config, load_config
+from .utils.report_storage import save_report_to_db
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class DeepSearchAgent:
         self,
         query: str,
         save_report: bool = True,
+        task_id: Optional[str] = None,
         *,
         stream_config: Optional[Dict[str, Any]] = None
     ) -> Generator[Dict[str, Any], None, None]:
@@ -79,6 +81,7 @@ class DeepSearchAgent:
         Args:
             query: 研究问题
             save_report: 是否保存报告
+            task_id: 任务ID，用于日志和数据库存储
             stream_config: 透传给 graph.stream 的额外配置（如 debug、recursion_limit）
 
         Yields:
@@ -120,10 +123,15 @@ class DeepSearchAgent:
             # 3. 流式执行
             logger.info("执行研究工作流...")
             final_state = None
+            latest_paragraphs = []
+            
             for chunk in self.graph.stream(initial_state, config):
                 node_name = next(iter(chunk))   # 更安全地取键
                 node_output = chunk[node_name]
                 final_state = node_output
+                
+                if "paragraphs" in node_output:
+                    latest_paragraphs = node_output["paragraphs"]
 
                 yield {"node": node_name, "state": node_output}
 
@@ -137,6 +145,19 @@ class DeepSearchAgent:
 
             if save_report:
                 self._save_report(final_report, query)
+                
+                # 保存到数据库
+                if task_id:
+                    # 收集所有搜索数据
+                    research_data = []
+                    # 使用 latest_paragraphs 而不是 final_state，因为最后一个节点可能不包含 paragraphs
+                    if latest_paragraphs:
+                        for para in latest_paragraphs:
+                            for history in para.get("search_history", []):
+                                if "results" in history:
+                                    research_data.extend(history["results"])
+                    
+                    save_report_to_db(task_id, final_report, research_data)
 
             end_time = time.time()
             run_time = end_time - start_time
