@@ -95,3 +95,36 @@ def save_report_to_db(task_id: str, report_content: str, research_data: List[Dic
     except Exception as e:
         logger.error(f"Failed to save report to DB: {e}")
         # 不抛出异常，以免影响主流程
+
+def get_report_from_db(task_id: str) -> Optional[Dict[str, Any]]:
+    """
+    根据 task_id 获取报告和研究数据
+    """
+    if not DB_URL:
+        logger.warning("REPORTS_STORE_DB_URL not set.")
+        return None
+
+    try:
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT report, research_data, created_at
+                    FROM {DB_SCHEMA}.{DB_TABLE}
+                    WHERE task_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (task_id,)
+                )
+                row = cur.fetchone()
+                if row:
+                    return {
+                        "report": row[0],
+                        "research_data": row[1],
+                        "created_at": row[2]
+                    }
+                return None
+    except Exception as e:
+        logger.error(f"Failed to get report from DB: {e}")
+        return None

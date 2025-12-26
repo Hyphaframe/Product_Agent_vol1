@@ -7,7 +7,9 @@ import os
 import sys
 import json
 import uuid
+import time
 import requests
+import pandas as pd
 
 # 将项目根目录加入 sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), ".")))
@@ -17,6 +19,8 @@ from src.utils.config import load_config
 from dotenv import load_dotenv
 from src.llms.dashscope_llm import DashScopeLLM
 from typing import Dict, Any, Optional
+from src.db.user_manager import UserManager
+from src.utils.report_storage import get_report_from_db
 
 # 加载 .env 环境变量
 load_dotenv()
@@ -148,7 +152,7 @@ def extract_user_intent(query: str, insight_context: Optional[Dict], api_key: st
 
 def get_representative_examples(cat_data: Dict[str, Any], user_data_partial: Dict[str, Any], status_container) -> Dict[str, Any]:
     """调用接口获取示例数据"""
-    url = "http://10.163.162.64:8888/asin/example"
+    url = "http://10.65.209.217:8888/asin/example"
     
     # 补全 user_data
     user_data = {
@@ -194,93 +198,125 @@ def get_representative_examples(cat_data: Dict[str, Any], user_data_partial: Dic
         st.error(f"请求示例接口失败: {str(e)}")
         return None
 
-def main():
-    # -------------------- 页面配置 --------------------
-    st.set_page_config(
-        page_title="产品创新智能体系统",
-        page_icon="🔍",
-        layout="wide",
-    )
+def login_page(user_manager):
+    st.subheader("🔐 用户登录")
+    
+    tab1, tab2 = st.tabs(["登录", "注册"])
+    
+    with tab1:
+        with st.form("login_form"):
+            username = st.text_input("用户名")
+            password = st.text_input("密码", type="password")
+            submitted = st.form_submit_button("登录")
+            if submitted:
+                if not username or not password:
+                    st.error("请输入用户名和密码")
+                else:
+                    res = user_manager.login_user(username, password)
+                    if res["success"]:
+                        st.session_state.user_info = res["user"]
+                        if res["user"]["is_admin"]:
+                            st.session_state.page_selection = "后台管理"
+                        else:
+                            st.session_state.page_selection = "产品研究"
+                        st.success("登录成功！")
+                        st.rerun()
+                    else:
+                        st.error(res["message"])
 
-    st.title("🔍 产品创新智能体系统")
-    st.markdown("基于LangGraph的产品创新AI代理")
+    with tab2:
+        with st.form("register_form"):
+            new_username = st.text_input("用户名")
+            new_password = st.text_input("密码", type="password")
+            confirm_password = st.text_input("确认密码", type="password")
+            submitted = st.form_submit_button("注册")
+            if submitted:
+                if not new_username or not new_password:
+                    st.error("请输入用户名和密码")
+                elif new_password != confirm_password:
+                    st.error("两次密码输入不一致")
+                else:
+                    res = user_manager.register_user(new_username, new_password)
+                    if res["success"]:
+                        st.success("注册成功！获得300积分。请前往登录页面登录。")
+                    else:
+                        st.error(res["message"])
 
-    # -------------------- 侧边栏配置 --------------------
-    try:
-        default_config = load_config()
-        has_config_file = True
-        st.sidebar.success("✅ 已检测到配置文件，API Key 已自动填充")
-    except Exception as e:
-        default_config = None
-        has_config_file = False
-        st.sidebar.warning(f"⚠️ 未找到配置文件或配置无效,将使用环境变量")
-        # st.sidebar.error(f"详细错误: {str(e)}")
+def history_page(user_manager, user_id):
+    st.header("📜 历史任务记录")
+    history = user_manager.get_user_history(user_id)
+    if not history:
+        st.info("暂无历史任务")
+    else:
+        for item in history:
+            task_id = item['task_id']
+            with st.expander(f"{item['created_at']} - {item['task_name']}"):
+                st.write(f"Task ID: `{task_id}`")
+                
+                # 获取详细报告
+                report_data = get_report_from_db(task_id)
+                if report_data:
+                    st.markdown("### 📊 研究报告")
+                    st.markdown(report_data['report'])
+                    
+                    st.markdown("---")
+                    st.markdown("### 📚 参考数据源")
+                    research_data = report_data.get('research_data')
+                    
+                    if research_data and isinstance(research_data, list):
+                        for idx, source in enumerate(research_data):
+                            with st.container():
+                                st.markdown(f"**[{idx+1}] {source.get('title', 'Untitled')}**")
+                                st.caption(f"Source: {source.get('url', 'N/A')} | Score: {source.get('score', 0):.4f}")
+                                st.text(source.get('content', '') + "...")
+                                st.markdown("---")
+                    else:
+                        st.info("无详细参考数据")
+                else:
+                    st.warning("暂无该任务的详细报告数据")
 
-    with st.sidebar:
-        st.header("⚙️ 配置")
+def admin_page(user_manager):
+    st.header("👑 后台管理")
+    
+    col1, col2 = st.columns([4, 1])
+    with col1:
+        st.subheader("用户列表")
+    with col2:
+        if st.button("🔄 刷新列表"):
+            st.rerun()
 
-        # --- API 密钥 ---
-        st.subheader("API密钥")
-        dashscope_api_key = st.text_input(
-            "DashScope API Key",
-            value=os.getenv("DASHSCOPE_API_KEY", "") or (default_config.dashscope_api_key if has_config_file else ""),
-            type="password",
-            help="从.env文件自动读取，或手动输入",
-        )
-        dashscope_model = st.text_input(
-            "DashScope 模型名称",
-            value=os.getenv("QWEN_PLUS_MODEL", "qwen-plus") or (default_config.dashscope_model if has_config_file else "qwen-plus"),
-            help="例如：qwen-plus, qwen-max",
-        )
-        tavily_api_key = st.text_input(
-            "Tavily API Key",
-            value=os.getenv("TAVILY_API_KEY", "") or (default_config.tavily_api_key if has_config_file else ""),
-            type="password",
-            help="从.env文件自动读取，或手动输入",
-        )
+    users = user_manager.get_all_users()
+    if users:
+        df = pd.DataFrame(users)
+        # 调整列顺序
+        df = df[["id", "username", "points", "is_admin", "created_at"]]
+        st.dataframe(df, use_container_width=True)
+    else:
+        st.info("暂无用户")
+    
+    st.markdown("---")
+    st.subheader("💰 积分管理")
+    
+    # 获取用户选项列表
+    user_options = {f"{u['id']} - {u['username']} (当前: {u['points']})": u['id'] for u in users}
+    
+    with st.form("update_points_form"):
+        selected_user_label = st.selectbox("选择用户", options=list(user_options.keys()))
+        new_points = st.number_input("设置新积分", min_value=0, step=10, value=300)
+        
+        submitted = st.form_submit_button("更新积分")
+        if submitted and selected_user_label:
+            user_id = user_options[selected_user_label]
+            res = user_manager.update_user_points(user_id, new_points)
+            if res["success"]:
+                st.success(f"用户 {selected_user_label.split(' - ')[1]} 积分已更新为 {new_points}")
+                time.sleep(1) # 给一点时间看提示
+                st.rerun()
+            else:
+                st.error(f"更新失败: {res.get('message', '未知错误')}")
 
-        # --- 研究参数 ---
-        st.subheader("研究参数")
-        max_reflections = st.slider(
-            "反思次数",
-            min_value=0,
-            max_value=5,
-            value=default_config.max_reflections if has_config_file else 2,
-            help="每个段落的反思搜索次数",
-        )
-        max_search_results = st.slider(
-            "搜索结果数",
-            min_value=1,
-            max_value=10,
-            value=default_config.max_search_results if has_config_file else 3,
-            help="每次搜索返回的结果数量",
-        )
-        max_content_length = st.number_input(
-            "内容最大长度",
-            min_value=5000,
-            max_value=50000,
-            value=default_config.max_content_length if has_config_file else 20000,
-            step=5000,
-            help="搜索内容的最大字符数",
-        )
-        output_dir = st.text_input(
-            "报告保存目录",
-            value=default_config.output_dir if has_config_file else "reports",
-            help="报告文件的保存位置",
-        )
-
-        st.markdown("---")
-        st.markdown("### 关于")
-        st.markdown(
-            """
-            产品创新智能体系统是一个面向产品经理与创新团队的智能辅助系统，
-
-            旨在通过人工智能技术和智能体架构，实现从市场洞察到产品创新方案的全流程智能化支持。
-
-            """
-        )
-
-    # -------------------- Session State 初始化 --------------------
+def research_page(dashscope_api_key, dashscope_model, tavily_api_key, max_reflections, max_search_results, max_content_length, output_dir, user_manager):
+    # -------------------- Session State 初始化 (Research) --------------------
     if "step" not in st.session_state:
         st.session_state.step = "input"
     if "examples" not in st.session_state:
@@ -376,7 +412,18 @@ def main():
         st.subheader("💬 补充需求")
         custom_feedback = st.text_input("还有其他具体要求吗？(自然语言输入)", placeholder="例如：但我希望价格在50美元以上，或者是针对女性用户的设计")
         
-        if st.button("下一步：确认方向并获取示例 ➡️", type="primary"):
+        if st.button("下一步：确认方向并获取示例 (将扣除10积分) ➡️", type="primary"):
+            # 扣费检查
+            user_id = st.session_state.user_info['id']
+            res = user_manager.deduct_points(user_id, 10)
+            if not res['success']:
+                st.error(f"❌ 操作失败: {res['message']}。请联系管理员充值。")
+                return # 终止
+            
+            # 更新 Session 中的积分
+            st.session_state.user_info['points'] = res['new_points']
+            st.success("✅ 积分扣除成功！开始执行任务...")
+            
             # 保存用户选择
             st.session_state.user_selections = {
                 "selected_sub": selected_sub,
@@ -386,7 +433,6 @@ def main():
             
             # 构造并保存 confirmed_query (用于后续深度研究)
             base_query = st.session_state.get("query_input", "")
-            # 如果 query_input 为空，尝试从 session state 找之前的记录，或者直接用 query 变量
             if not base_query:
                 base_query = query
                 
@@ -401,23 +447,23 @@ def main():
             
             st.session_state.confirmed_query = refined_query
             
+            # 生成 task_id 并记录
+            new_task_id = str(uuid.uuid4())
+            st.session_state.task_id = new_task_id
+            user_manager.record_task(user_id, new_task_id, refined_query[:100] + "..." if len(refined_query)>100 else refined_query)
+
             st.session_state.step = "fetching_examples"
             st.rerun()
 
     # -------------------- Step 2: 获取示例 (自动触发) --------------------
     if st.session_state.step == "fetching_examples":
-        # 生成新的 task_id
-        if not st.session_state.task_id: # 只有当没有 task_id 时才生成，或者每次重新获取示例都生成？
-             # 这里逻辑：每次进入这个步骤都重新生成 ID 比较好，代表新的尝试
-             st.session_state.task_id = str(uuid.uuid4())
+        # task_id 已在上面生成
         
         with st.status("正在综合意图并获取示例...", expanded=True) as status:
             st.write("🧠 正在综合您的选择与意图...")
             
             # 构造上下文传给 extract_user_intent
             insight_context = st.session_state.user_selections
-            # 把 insight 中的推荐市场也传进去 (虽然 extract_user_intent 内部有逻辑，但这里可以通过 context 辅助)
-            # 实际上 extract_user_intent 的 prompt 已经够用了
             
             intent_res = extract_user_intent(
                 st.session_state.get("query_input", query), 
@@ -447,7 +493,6 @@ def main():
                     st.rerun()
                 else:
                     st.error("❌ 未能获取到示例数据")
-                    # 允许重试
                     if st.button("重试"):
                         st.rerun()
             else:
@@ -492,7 +537,7 @@ def main():
                 st.caption(f"ASIN: {example.get('asin')}")
         
         st.info("👆 请确认以上示例产品是否符合您的预期。如果符合，请点击下方按钮开始深度研究。如果不符合，请重新输入产品构想。")
-        
+ 
         if st.button("🚀 确认并开始深度研究", type="primary", use_container_width=True):
             start_research = True
 
@@ -535,7 +580,7 @@ def main():
             }
             
             # API 地址
-            api_url = "http://10.163.162.64:7777/api/research"
+            api_url = "http://10.65.209.217:7777/api/research"
             
             # st.info(f"正在连接后端服务: {api_url} ...")
             st.info(f"正在启动深度研究服务")
@@ -636,6 +681,131 @@ def main():
             st.error(f"❌ 发生未知错误：{str(e)}")
             st.exception(e)
 
+def main():
+    # -------------------- 页面配置 --------------------
+    st.set_page_config(
+        page_title="产品创新智能体系统",
+        page_icon="🔍",
+        layout="wide",
+    )
+    
+    # 初始化 UserManager
+    user_manager = UserManager()
+    # 自动生成 Mock 数据
+    user_manager.create_mock_users()
+
+    # -------------------- Session State 初始化 (Global) --------------------
+    if "user_info" not in st.session_state:
+        st.session_state.user_info = None
+
+    # -------------------- 登录检查 --------------------
+    if not st.session_state.user_info:
+        login_page(user_manager)
+        return # 阻止后续渲染
+
+    # -------------------- 侧边栏配置 --------------------
+    try:
+        default_config = load_config()
+        has_config_file = True
+    except Exception as e:
+        default_config = None
+        has_config_file = False
+
+    with st.sidebar:
+        # 用户信息
+        st.info(f"👤 欢迎, **{st.session_state.user_info['username']}**")
+        st.metric("剩余积分", st.session_state.user_info['points'])
+        if st.button("退出登录"):
+            st.session_state.user_info = None
+            st.rerun()
+            
+        st.markdown("---")
+        
+        # 页面导航
+        page_options = ["产品研究", "历史记录"]
+        if st.session_state.user_info.get("is_admin"):
+            page_options.append("后台管理")
+        
+        # 确保 session_state 中有值且在选项中
+        if "page_selection" not in st.session_state:
+            st.session_state.page_selection = "产品研究"
+        # 如果当前选择不在可选列表中（例如刚注销管理员账号切回普通用户），重置为默认
+        if st.session_state.page_selection not in page_options:
+            st.session_state.page_selection = "产品研究"
+            
+        selected_page = st.radio("功能导航", page_options, key="page_selection")
+        
+        st.markdown("---")
+        st.header("⚙️ 配置")
+
+        # --- API 密钥 ---
+        st.subheader("API密钥")
+        dashscope_api_key = st.text_input(
+            "DashScope API Key",
+            value=os.getenv("DASHSCOPE_API_KEY", "") or (default_config.dashscope_api_key if has_config_file else ""),
+            type="password",
+            help="从.env文件自动读取，或手动输入",
+        )
+        dashscope_model = st.text_input(
+            "DashScope 模型名称",
+            value=os.getenv("QWEN_PLUS_MODEL", "qwen-plus") or (default_config.dashscope_model if has_config_file else "qwen-plus"),
+            help="例如：qwen-plus, qwen-max",
+        )
+        tavily_api_key = st.text_input(
+            "Tavily API Key",
+            value=os.getenv("TAVILY_API_KEY", "") or (default_config.tavily_api_key if has_config_file else ""),
+            type="password",
+            help="从.env文件自动读取，或手动输入",
+        )
+
+        # --- 研究参数 ---
+        st.subheader("研究参数")
+        max_reflections = st.slider(
+            "反思次数",
+            min_value=0,
+            max_value=5,
+            value=default_config.max_reflections if has_config_file else 2,
+            help="每个段落的反思搜索次数",
+        )
+        max_search_results = st.slider(
+            "搜索结果数",
+            min_value=1,
+            max_value=10,
+            value=default_config.max_search_results if has_config_file else 3,
+            help="每次搜索返回的结果数量",
+        )
+        max_content_length = st.number_input(
+            "内容最大长度",
+            min_value=5000,
+            max_value=50000,
+            value=default_config.max_content_length if has_config_file else 20000,
+            step=5000,
+            help="搜索内容的最大字符数",
+        )
+        output_dir = st.text_input(
+            "报告保存目录",
+            value=default_config.output_dir if has_config_file else "reports",
+            help="报告文件的保存位置",
+        )
+
+        st.markdown("---")
+        st.markdown("### 关于")
+        st.markdown(
+            """
+            产品创新智能体系统是一个面向产品经理与创新团队的智能辅助系统，
+
+            旨在通过人工智能技术和智能体架构，实现从市场洞察到产品创新方案的全流程智能化支持。
+
+            """
+        )
+
+    # -------------------- 页面路由 --------------------
+    if selected_page == "产品研究":
+        research_page(dashscope_api_key, dashscope_model, tavily_api_key, max_reflections, max_search_results, max_content_length, output_dir, user_manager)
+    elif selected_page == "历史记录":
+        history_page(user_manager, st.session_state.user_info['id'])
+    elif selected_page == "后台管理":
+        admin_page(user_manager)
 
 if __name__ == "__main__":
     main()
